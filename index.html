@@ -768,6 +768,7 @@ function escH(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').r
 function formatData(d) { if (!d) return ''; const [y,m,g] = d.split('-'); return g+'.'+m+'.'+y; }
 
 // ─── PDF ───
+// Layout ricalcato 1:1 sull'anteprima (carta intestata ufficiale). Misure di riferimento in mm su A4.
 function generaPDF() {
   const { jsPDF } = window.jspdf;
   const isA6 = formato === 'A6';
@@ -775,10 +776,15 @@ function generaPDF() {
   const orientation = isA6 ? 'landscape' : 'portrait';
   const doc = new jsPDF({ orientation, unit: 'mm', format: fmt });
 
-  const W = formato === 'A4' ? 210 : isA6 ? 148 : 148;
+  const W = formato === 'A4' ? 210 : 148;
   const H = formato === 'A4' ? 297 : isA6 ? 105 : 210;
-  const mx = 14;
-  const uw = W - mx * 2;
+  const sx = W / 210;                                   // scala orizzontale
+  const sy = formato === 'A4' ? 1 : isA6 ? 0.6 : 148 / 210; // scala verticale
+  const fs = sy;                                        // scala font
+  const X  = mm => mm * sx;
+  const Y  = mm => mm * sy;                 // misure dall'alto
+  const YB = mm => H - (297 - mm) * sy;     // misure ancorate al fondo pagina
+  const off = isA6 ? 20 : 0;                // A6: intestazione compattata
 
   const nomeQ = v('nomeQuadro');
   const ubicazione = v('ubicazione');
@@ -788,121 +794,129 @@ function generaPDF() {
   const note = v('noteLegenda');
   const rows = getRighe().filter(Boolean);
 
-  const azBord = [140, 21, 21];       // bordeaux #8C1515
+  const azBord = [140, 21, 21];
   const fgDark = [26, 35, 50];
   const fgMuted = [107, 122, 144];
-  const bgRow = [249, 249, 249];
+  const black = [0, 0, 0];
 
-  const fs = formato === 'A4' ? 1 : isA6 ? 0.60 : 0.78;
-
-  let y = 8;
-
-  // ── LOGO (alto sx) ──
-  try {
-    doc.addImage(LOGO_SRC, 'PNG', mx, y, 42 * fs, 15 * fs);
-  } catch(e) {
+  // ── FOOTER (carta intestata) ──
+  function footer() {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(14 * fs);
-    doc.setTextColor(...azBord);
-    doc.text('ETAVIS', mx, y + 9 * fs);
+    doc.setFontSize(8 * fs);
+    doc.setTextColor(...black);
+    doc.text('ETAVIS Elettro-Impianti SA', X(7.8), YB(277));
+    const cols = [
+      { x: 7.8, lines: ['Via G. Maraini 19', 'CH-6963 Pregassona-Lugano', 'Tel. +41 91 973 31 11', 'lugano@etavis.ch'] },
+      { x: 68,  lines: ['Viale Portone 12, Casella postale 1416', 'CH-6500 Bellinzona', 'Tel. +41 91 825 47 46', 'bellinzona@etavis.ch'] },
+      { x: 135, lines: ['Via del Passetto 8', 'CH-6600 Locarno', 'Tel. +41 91 751 49 65', 'locarno@etavis.ch'] }
+    ];
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7 * fs);
-    doc.setTextColor(...fgMuted);
-    doc.text('ELETTRO-IMPIANTI', mx, y + 13 * fs);
+    doc.setFontSize(6.5 * fs);
+    cols.forEach(c => c.lines.forEach((l, i) => doc.text(l, X(c.x), YB(281.3 + i * 4.4))));
+    try {
+      doc.addImage(VINCI_LOGO_SRC, 'PNG', X(180), YB(280.5), X(22), X(22) * 74 / 201);
+    } catch (e) {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8 * fs); doc.setTextColor(0, 48, 135);
+      doc.text('VINCI', W - X(8), YB(284), { align: 'right' });
+      doc.setFontSize(6 * fs); doc.setTextColor(226, 0, 26);
+      doc.text('ENERGIES', W - X(8), YB(288), { align: 'right' });
+    }
   }
 
-  // ── META DESTRA (alto dx) ──
-  const metaLines = [];
-  if (ubicazione) metaLines.push(ubicazione);
-  if (tipo) metaLines.push(tipo);
-  if (resp) metaLines.push(resp);
-  if (data) metaLines.push(formatData(data));
-  doc.setFontSize(8.5 * fs);
+  // ── LOGO ETAVIS (proporzioni originali 344×155) ──
+  const logoW = 66 * Math.min(sx, sy);
+  try {
+    doc.addImage(LOGO_SRC, 'PNG', X(17), Y(7.5), logoW, logoW * 155 / 344);
+  } catch (e) {
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(18 * fs); doc.setTextColor(...black);
+    doc.text('ETAVIS', X(22), Y(25));
+  }
+
+  // ── META (alto dx) ──
+  const metaLines = [ubicazione, tipo, resp, data ? formatData(data) : ''].filter(Boolean);
   doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8 * fs);
   doc.setTextColor(...fgDark);
-  metaLines.forEach((l, i) => doc.text(l, W - mx, y + (i + 1) * 4 * fs, { align: 'right' }));
+  metaLines.forEach((l, i) => doc.text(l, W - X(14), Y(15.5 + i * 3.8), { align: 'right' }));
 
-  // ── TITOLO CENTRALE ──
-  y += 20 * fs;
-  doc.setFontSize(14 * fs);
+  // ── TITOLO ──
   doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13 * fs);
   doc.setTextColor(...fgDark);
-  doc.text('LEGENDA QUADRO ELETTRICO', W / 2, y, { align: 'center' });
+  doc.text('LEGENDA QUADRO ELETTRICO', W / 2, Y(66 - off), { align: 'center' });
   if (nomeQ) {
-    y += 5 * fs;
-    doc.setFontSize(9 * fs);
     doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8 * fs);
     doc.setTextColor(...fgMuted);
-    doc.text(nomeQ, W / 2, y, { align: 'center' });
+    doc.text(nomeQ, W / 2, Y(72 - off), { align: 'center' });
   }
-
-  y += 8 * fs;
 
   // ── TABELLA ──
-  const colW = [13, uw - 13 - 35, 35];
-  const thH = 7 * fs;
+  const xN = X(29), xDesc = X(41.5), xBox = X(146), wBox = X(45);
+  const rowH = Y(8);
+  const limite = YB(268);
 
-  // header (bianco, testo scuro, bordo inferiore)
-  doc.setTextColor(...fgDark);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8 * fs);
-  doc.text('N.', mx + colW[0] / 2, y + 4.8 * fs, { align: 'center' });
-  doc.text('DESCRIZIONE CIRCUITO', mx + colW[0] + 3, y + 4.8 * fs);
-  doc.text('PROTEZIONE', mx + colW[0] + colW[1] + 2, y + 4.8 * fs);
-  y += thH;
+  function intestazioneTabella(yy) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7 * fs);
+    doc.setTextColor(...fgDark);
+    doc.text('N.', xN, yy, { align: 'center' });
+    doc.text('DESCRIZIONE CIRCUITO', X(43), yy);
+    doc.text('PROTEZIONE', X(147), yy);
+  }
 
-  // righe
-  const rowH = 7 * fs;
-  let altRow = 0;
+  let y = Y(86 - off);
+  intestazioneTabella(y);
+  y += Y(8.7); // baseline prima riga
+
+  function nuovaPagina() {
+    footer();
+    doc.addPage(fmt, orientation);
+    y = Y(20);
+    intestazioneTabella(y);
+    y += Y(8.7);
+  }
+
   rows.forEach((r) => {
+    if (y > limite) nuovaPagina();
     if (r.tipo === 'gruppo') {
-      // Separatore gruppo
-      const gH = 6 * fs;
+      const top = y - Y(4.5), gH = Y(6);
       doc.setFillColor(245, 232, 232);
-      doc.rect(mx, y, uw, gH, 'F');
+      doc.rect(X(24), top, X(167), gH, 'F');
       doc.setDrawColor(...azBord);
-      doc.setLineWidth(0.6);
-      doc.line(mx, y, mx + uw, y);
-      doc.setLineWidth(0.2);
-      doc.line(mx, y + gH, mx + uw, y + gH);
+      doc.setLineWidth(0.5 * fs);
+      doc.line(X(24), top, X(191), top);
       doc.setTextColor(...azBord);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.5 * fs);
-      doc.text((r.nome || 'GRUPPO').toUpperCase(), mx + 3, y + 4.2 * fs);
-      y += gH;
-      altRow = 0; // reset alternanza
+      doc.text((r.nome || 'GRUPPO').toUpperCase(), X(26), top + gH * 0.7);
+      y += rowH;
       return;
     }
-
-    altRow++;
 
     doc.setTextColor(...fgDark);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10 * fs);
-    doc.text(r.n || '–', mx + colW[0] / 2, y + 5 * fs, { align: 'center' });
+    doc.text(r.n || '–', xN, y, { align: 'center' });
 
-    doc.setTextColor(...fgDark);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9 * fs);
-    const descText = doc.splitTextToSize(r.desc || '—', colW[1] - 4);
-    doc.text(descText[0], mx + colW[0] + 2, y + 5 * fs);
+    doc.setFontSize(9.5 * fs);
+    const descText = doc.splitTextToSize(r.desc || '—', xBox - xDesc - X(3));
+    doc.text(descText[0], xDesc, y);
 
-    const bx = mx + colW[0] + colW[1] + 1;
     if (!r.protAttiva) {
       doc.setTextColor(...fgMuted);
-      doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5 * fs);
-      doc.text('—', bx + (colW[2] - 4) / 2, y + 4.8 * fs, { align: 'center' });
+      doc.text('—', xBox + wBox / 2, y, { align: 'center' });
     } else {
       const isDV = r.prot.toLowerCase().includes('verif');
       doc.setFillColor(isDV ? 254 : 238, isDV ? 243 : 241, isDV ? 226 : 245);
-      doc.roundedRect(bx, y + 1.5 * fs, colW[2] - 4, 4.5 * fs, 1, 1, 'F');
+      doc.roundedRect(xBox, y - Y(3.3), wBox, Y(4.6), 1 * sy, 1 * sy, 'F');
       doc.setTextColor(isDV ? 230 : 26, isDV ? 126 : 35, isDV ? 34 : 50);
       doc.setFont('courier', 'bold');
-      doc.setFontSize(7.5 * fs);
-      doc.text(r.prot || '–', bx + (colW[2] - 4) / 2, y + 4.8 * fs, { align: 'center' });
+      doc.setFontSize(7 * fs);
+      doc.text(r.prot || '–', xBox + wBox / 2, y - Y(0.3), { align: 'center' });
     }
-
     y += rowH;
   });
 
@@ -910,68 +924,25 @@ function generaPDF() {
     doc.setTextColor(...fgMuted);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9 * fs);
-    doc.text('Nessun circuito inserito.', mx + uw / 2, y + 6, { align: 'center' });
-    y += 12;
+    doc.text('Nessun circuito inserito.', W / 2, y, { align: 'center' });
+    y += rowH;
   }
 
   // ── NOTE ──
   if (note) {
-    y += 5 * fs;
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7.5 * fs);
+    const splitNote = doc.splitTextToSize(note, X(167));
+    if (y + Y(4) + splitNote.length * Y(3.5) > limite) nuovaPagina();
     doc.setDrawColor(226, 230, 237);
     doc.setLineWidth(0.3);
-    doc.line(mx, y, W - mx, y);
-    y += 4 * fs;
+    doc.line(X(24), y - Y(2), X(191), y - Y(2));
     doc.setTextColor(...fgMuted);
     doc.setFont('helvetica', 'italic');
-    doc.setFontSize(7 * fs);
-    const splitNote = doc.splitTextToSize(note, uw);
-    doc.text(splitNote, mx, y);
+    doc.text(splitNote, X(24), y + Y(2.5));
   }
 
-  // ── FOOTER ──
-  const footerH = 28 * fs;
-  const footerY = H - footerH;
-  doc.setFillColor(255, 255, 255);
-  doc.rect(0, footerY, W, footerH, 'F');
-  doc.setDrawColor(220, 220, 220);
-  doc.setLineWidth(0.3);
-  doc.line(mx, footerY, W - mx, footerY);
-
-  // "ETAVIS Elettro-impianti SA" sopra le sedi
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7 * fs);
-  doc.setTextColor(...fgDark);
-  doc.text('ETAVIS Elettro-impianti SA', mx, footerY + 5 * fs);
-
-  const offices = [
-    { city: 'LUGANO', lines: ['Via G. Maraini 19', 'CH-6963 Pregassona', 'Tel. +41 91 973 31 11', 'lugano@etavis.ch'] },
-    { city: 'BELLINZONA', lines: ['Viale Portone 12, CP 1416', 'CH-6500 Bellinzona', 'Tel. +41 91 825 47 46'] },
-    { city: 'LOCARNO', lines: ['Via del Passetto 8', 'CH-6600 Locarno', 'Tel. +41 91 751 49 65'] }
-  ];
-
-  const offW = (W - mx * 2) / 4; // 3 sedi + spazio logo Vinci
-  offices.forEach((off, i) => {
-    const ox = mx + i * offW;
-    const oy = footerY + 9 * fs;
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(...fgDark);
-    doc.setFontSize(6 * fs);
-    doc.text(off.city, ox, oy);
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...fgMuted);
-    doc.setFontSize(5.8 * fs);
-    off.lines.forEach((l, li) => doc.text(l, ox, oy + (li + 1) * 3.2 * fs));
-  });
-
-  // Logo Vinci Energies (testo) in basso a destra
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.5 * fs);
-  doc.setTextColor(...azBord);
-  doc.text('VINCI', W - mx, footerY + 12 * fs, { align: 'right' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(5.5 * fs);
-  doc.setTextColor(...fgMuted);
-  doc.text('ENERGIES', W - mx, footerY + 16 * fs, { align: 'right' });
+  footer();
 
   const nomeFile = 'Legenda_' + (nomeQ || 'Quadro').replace(/[^a-zA-Z0-9_\-]/g, '_') + '_' + (data || 'data') + '.pdf';
   doc.save(nomeFile);
