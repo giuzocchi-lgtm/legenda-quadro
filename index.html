@@ -476,7 +476,7 @@ textarea { resize: vertical; min-height: 56px; }
         📎 PDF + Mail → Capo Progetto
       </button>
       <div style="font-size:10px;color:var(--fg-muted);text-align:center;line-height:1.5;margin-top:4px;">
-        Scarica il PDF e apre Outlook<br>precompilato con oggetto e messaggio.
+        Allega il PDF in automatico:<br>scegli Outlook e premi Invia.
       </div>
 
       <div class="divider" style="margin:10px 0 8px 0"></div>
@@ -491,7 +491,7 @@ textarea { resize: vertical; min-height: 56px; }
         <label>Oggetto (opzionale)</label>
         <input type="text" id="mailOggetto" placeholder="Legenda Quadro Q1 – Via Lugano 5">
       </div>
-      <button class="btn btn-secondary" style="width:100%" onclick="inviaMailCustom()">✉ Apri Outlook</button>
+      <button class="btn btn-secondary" style="width:100%" onclick="inviaMailCustom()">✉ Invia con PDF</button>
     </div>
 
     <button class="btn btn-secondary" onclick="resetta()">🗑 Nuova legenda</button>
@@ -769,7 +769,8 @@ function formatData(d) { if (!d) return ''; const [y,m,g] = d.split('-'); return
 
 // ─── PDF ───
 // Layout ricalcato 1:1 sull'anteprima (carta intestata ufficiale). Misure di riferimento in mm su A4.
-function generaPDF() {
+function generaPDF(opts) {
+  opts = opts || {};
   const { jsPDF } = window.jspdf;
   const isA6 = formato === 'A6';
   const fmt = formato === 'A4' ? 'a4' : isA6 ? [148, 105] : 'a5';
@@ -945,8 +946,10 @@ function generaPDF() {
   footer();
 
   const nomeFile = 'Legenda_' + (nomeQ || 'Quadro').replace(/[^a-zA-Z0-9_\-]/g, '_') + '_' + (data || 'data') + '.pdf';
+  if (opts.soloDoc) return { doc, nomeFile };
   doc.save(nomeFile);
   showToast('✅ PDF scaricato: ' + nomeFile, 'ok');
+  return { doc, nomeFile };
 }
 
 // ─── MAIL ───
@@ -963,27 +966,47 @@ function _buildMailBody(nomeQ) {
     (nomeQ ? ' per: ' + nomeQ : '') + '.\n\nCordiali saluti';
 }
 
-function inviaACapoProgetto() {
-  // 1. genera e scarica PDF
-  generaPDF();
-  // 2. apre Outlook con oggetto/corpo precompilati
+// Invio con PDF allegato in automatico (Web Share API: Android, iPhone, Windows Edge/Chrome).
+// Fallback: scarica il PDF + apre la mail (allegato manuale).
+async function _inviaConPDF(destinatario, oggettoCustom) {
   const nomeQ = v('nomeQuadro');
-  const oggetto = encodeURIComponent(_buildMailOggetto());
-  const corpo = encodeURIComponent(_buildMailBody(nomeQ));
+  const oggetto = oggettoCustom || _buildMailOggetto();
+  const corpo = _buildMailBody(nomeQ);
+  const { doc, nomeFile } = generaPDF({ soloDoc: true });
+  const file = new File([doc.output('blob')], nomeFile, { type: 'application/pdf' });
+
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      try { await navigator.clipboard.writeText(destinatario); } catch (e) {}
+      await navigator.share({
+        files: [file],
+        title: oggetto,
+        text: 'A: ' + destinatario + '\n\n' + corpo
+      });
+      showToast('✅ PDF allegato · scegli Outlook e invia a ' + destinatario, 'ok');
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') { showToast('Invio annullato', ''); return; }
+      // altri errori → fallback
+    }
+  }
+  doc.save(nomeFile);
   setTimeout(() => {
-    window.location.href = `mailto:${MAIL_CP}?subject=${oggetto}&body=${corpo}`;
-    showToast('📎 PDF scaricato · Outlook aperto — allega il file', 'ok');
+    window.location.href = 'mailto:' + destinatario +
+      '?subject=' + encodeURIComponent(oggetto) + '&body=' + encodeURIComponent(corpo);
+    showToast('📎 Questo dispositivo non allega in automatico: PDF scaricato, allegalo alla mail', 'err');
   }, 600);
+}
+
+function inviaACapoProgetto() {
+  _inviaConPDF(MAIL_CP);
 }
 
 function inviaMailCustom() {
   const mail = document.getElementById('mailCustom').value.trim();
   if (!mail) { showToast('⚠ Inserisci un indirizzo e-mail', 'err'); return; }
   const oggettoInput = document.getElementById('mailOggetto').value.trim();
-  const oggetto = encodeURIComponent(oggettoInput || _buildMailOggetto());
-  const corpo = encodeURIComponent(_buildMailBody(v('nomeQuadro')));
-  window.location.href = `mailto:${mail}?subject=${oggetto}&body=${corpo}`;
-  showToast('✉ Outlook aperto — allega il PDF', 'ok');
+  _inviaConPDF(mail, oggettoInput);
 }
 
 function mostraInvioMail() {
